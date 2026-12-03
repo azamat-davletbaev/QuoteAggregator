@@ -1,0 +1,10 @@
+Project: C# exchange tick aggregator test task. Read docs/ARCHITECTURE.md before coding; follow it exactly.
+Rules:
+- Simplicity first. No MediatR, EF, AutoMapper, repositories-over-repositories, reflection scanning, extra abstractions. Interface only where ARCHITECTURE.md names one.
+- Async all the way: no .Result/.Wait()/async void/fire-and-forget. Every background Task is awaited. Always pass CancellationToken.
+- No empty catch. Every catch logs or counts. OperationCanceledException on shutdown is the only silent one.
+- Shared mutable state must be thread-safe (Interlocked, ConcurrentDictionary, Channel).
+- Use TimeProvider, not DateTime.UtcNow, in logic that tests need to control.
+- Prefer targeted edits (diff) over rewriting whole files. Do not re-read files you just wrote.
+- Build/test quietly: `dotnet build -v q --nologo`, `dotnet test --no-build -v q --nologo`. Fix errors, do not paste logs into chat.
+- Final reply: max 5 lines (what was done, what to check). Never paste code in the reply.
