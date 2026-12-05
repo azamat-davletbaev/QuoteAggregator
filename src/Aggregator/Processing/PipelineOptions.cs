@@ -10,4 +10,10 @@ public sealed class PipelineOptions
 
     /// <summary>Deduplication window in seconds.</summary>
     public int DedupWindowSec { get; set; } = 60;
+
+    /// <summary>Bounded channel capacity for the ingest pipeline.</summary>
+    public int ChannelCapacity { get; set; } = 10000;
+
+    /// <summary>Websocket idle timeout in seconds, applied around each receive.</summary>
+    public int IdleTimeoutSec { get; set; } = 10;
 }
