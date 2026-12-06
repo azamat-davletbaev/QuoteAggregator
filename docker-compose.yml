@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: quoteaggregator-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: quoteaggregator
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  alpha:
+    build:
+      context: .
+      dockerfile: src/Simulator/Dockerfile
+    restart: unless-stopped
+    command: ["--format", "alpha", "--port", "9001", "--rate", "${SIM_RATE:-300}"]
+    ports:
+      - "9001:9001"
+
+  beta:
+    build:
+      context: .
+      dockerfile: src/Simulator/Dockerfile
+    restart: unless-stopped
+    command: ["--format", "beta", "--port", "9002", "--rate", "${SIM_RATE:-300}"]
+    ports:
+      - "9002:9002"
+
+  gamma:
+    build:
+      context: .
+      dockerfile: src/Simulator/Dockerfile
+    restart: unless-stopped
+    command: ["--format", "gamma", "--port", "9003", "--rate", "${SIM_RATE:-300}"]
+    ports:
+      - "9003:9003"
+
+  aggregator:
+    build:
+      context: .
+      dockerfile: src/Aggregator/Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      alpha:
+        condition: service_started
+      beta:
+        condition: service_started
+      gamma:
+        condition: service_started
+    environment:
+      ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=quoteaggregator;Username=postgres;Password=postgres"
+      Exchanges__0__Name: alpha
+      Exchanges__0__Url: ws://alpha:9001/ws
+      Exchanges__0__Parser: alpha
+      Exchanges__1__Name: beta
+      Exchanges__1__Url: ws://beta:9002/ws
+      Exchanges__1__Parser: beta
+      Exchanges__2__Name: gamma
+      Exchanges__2__Url: ws://gamma:9003/ws
+      Exchanges__2__Parser: gamma
+
+volumes:
+  pgdata:
