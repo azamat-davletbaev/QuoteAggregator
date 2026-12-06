@@ -15,6 +15,11 @@ builder.Services.AddOptions<PipelineOptions>()
 builder.Services.AddOptions<List<ExchangeOptions>>()
     .BindConfiguration(ExchangeOptions.SectionName);
 
+var pipeline = builder.Configuration.GetSection(PipelineOptions.SectionName).Get<PipelineOptions>()
+    ?? new PipelineOptions();
+builder.Services.Configure<HostOptions>(opts =>
+    opts.ShutdownTimeout = TimeSpan.FromSeconds(Math.Max(1, pipeline.DrainTimeoutSec) + 5));
+
 builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AddSingleton(sp =>

@@ -24,7 +24,6 @@ public sealed class WebSocketSession
     private readonly Deduplicator _deduplicator;
     private readonly Channel<Tick> _channel;
     private readonly SourceMetrics? _sourceMetrics;
-    private readonly Metrics _metrics;
     private readonly TimeSpan _idleTimeout;
     private readonly ILogger _logger;
 
@@ -37,7 +36,6 @@ public sealed class WebSocketSession
         Deduplicator deduplicator,
         Channel<Tick> channel,
         SourceMetrics? sourceMetrics,
-        Metrics metrics,
         TimeSpan idleTimeout,
         ILogger logger)
     {
@@ -47,7 +45,6 @@ public sealed class WebSocketSession
         _deduplicator = deduplicator;
         _channel = channel;
         _sourceMetrics = sourceMetrics;
-        _metrics = metrics;
         _idleTimeout = idleTimeout;
         _logger = logger;
     }
@@ -167,22 +164,7 @@ public sealed class WebSocketSession
             return;
         }
 
-        if (!_channel.Writer.TryWrite(tick))
-        {
-            while (!_channel.Writer.TryWrite(tick))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (_channel.Reader.TryRead(out _))
-                {
-                    _metrics.AddDropped(1);
-                }
-                else
-                {
-                    await Task.Delay(1, cancellationToken);
-                }
-            }
-        }
+        await _channel.Writer.WriteAsync(tick, cancellationToken);
     }
 
     private void LogParseError()

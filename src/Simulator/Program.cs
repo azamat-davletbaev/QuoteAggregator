@@ -320,7 +320,9 @@ static class WsSession
                 {
                     try
                     {
-                        await session.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
+                        using var closeCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+                        closeCts.CancelAfter(TimeSpan.FromSeconds(2));
+                        await session.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "closed", closeCts.Token);
                     }
                     catch (Exception ex)
                     {

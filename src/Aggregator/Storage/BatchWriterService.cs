@@ -30,6 +30,7 @@ public sealed class BatchWriterService : BackgroundService
     private readonly TimeSpan _flushInterval;
     private readonly int _dbMaxRetries;
     private readonly TimeSpan _drainTimeout;
+    private readonly CancellationTokenSource _flushCts = new();
 
     public BatchWriterService(
         Channel<Tick> channel,
@@ -60,48 +61,56 @@ public sealed class BatchWriterService : BackgroundService
 
         try
         {
-            while (true)
+            try
             {
-                var signal = await WaitForReadOrIntervalAsync(batch, firstItemTs, stoppingToken);
-
-                if (signal == ReadSignal.FlushInterval)
+                while (true)
                 {
-                    Handoff(batch, writes, stoppingToken);
-                    batch = new List<Tick>(_batchSize);
-                    firstItemTs = null;
-                    continue;
-                }
+                    var signal = await WaitForReadOrIntervalAsync(batch, firstItemTs, stoppingToken);
 
-                if (signal == ReadSignal.Completed)
-                {
-                    break;
-                }
-
-                while (_channel.Reader.TryRead(out var tick))
-                {
-                    if (batch.Count == 0)
+                    if (signal == ReadSignal.FlushInterval)
                     {
-                        firstItemTs = _timeProvider.GetTimestamp();
-                    }
-
-                    batch.Add(tick);
-
-                    if (batch.Count >= _batchSize)
-                    {
-                        Handoff(batch, writes, stoppingToken);
+                        Handoff(batch, writes);
                         batch = new List<Tick>(_batchSize);
                         firstItemTs = null;
+                        continue;
+                    }
+
+                    if (signal == ReadSignal.Completed)
+                    {
+                        break;
+                    }
+
+                    while (_channel.Reader.TryRead(out var tick))
+                    {
+                        if (batch.Count == 0)
+                        {
+                            firstItemTs = _timeProvider.GetTimestamp();
+                        }
+
+                        batch.Add(tick);
+
+                        if (batch.Count >= _batchSize)
+                        {
+                            Handoff(batch, writes);
+                            batch = new List<Tick>(_batchSize);
+                            firstItemTs = null;
+                        }
                     }
                 }
             }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            // Host stopping: fall through to the bounded drain below.
-        }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                // Host stopping: fall through to the bounded drain below.
+            }
 
-        await DrainAsync(batch);
-        await Task.WhenAll(writes);
+            await DrainAsync(batch);
+            await Task.WhenAll(writes);
+        }
+        finally
+        {
+            _flushCts.Cancel();
+            _flushCts.Dispose();
+        }
     }
 
     private enum ReadSignal
@@ -137,14 +146,14 @@ public sealed class BatchWriterService : BackgroundService
         }
     }
 
-    private void Handoff(List<Tick> batch, List<Task> writes, CancellationToken ct)
+    private void Handoff(List<Tick> batch, List<Task> writes)
     {
         if (batch.Count == 0)
         {
             return;
         }
 
-        writes.Add(FlushAsync(batch, ct));
+        writes.Add(FlushAsync(batch, _flushCts.Token));
         if (writes.Count >= 64)
         {
             writes.RemoveAll(static t => t.IsCompleted);

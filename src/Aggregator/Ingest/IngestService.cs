@@ -39,7 +39,7 @@ public sealed class IngestService : BackgroundService
         Channel = System.Threading.Channels.Channel.CreateBounded<Tick>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
-            SingleReader = false,
+            SingleReader = true,
             SingleWriter = false,
         });
     }
@@ -85,7 +85,6 @@ public sealed class IngestService : BackgroundService
             _deduplicator,
             Channel,
             metrics,
-            _metrics,
             idleTimeout,
             _loggerFactory.CreateLogger<WebSocketSession>());
 

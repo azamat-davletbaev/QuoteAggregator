@@ -21,7 +21,6 @@ src/Aggregator
   Storage/                       ITickStore, PgTickStore, BatchWriterService, schema.sql
   Monitoring/                    Metrics, MetricsReporter
   Program.cs, appsettings.json
-scripts/                         run-sims.ps1 / run-sims.sh (+stop) — start/stop the 3 simulators
 tests/Aggregator.Tests
 
 ## Extensibility
