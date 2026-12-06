@@ -1,0 +1,3 @@
+# Runtime artifacts produced by run-sims.ps1 / run-sims.sh
+sims.pids
+logs/
