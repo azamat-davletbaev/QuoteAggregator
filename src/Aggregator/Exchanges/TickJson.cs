@@ -5,12 +5,15 @@ using System.Text.Json;
 namespace Aggregator.Exchanges;
 
 /// <summary>
-/// Token reads and ticker normalization shared by the exchange parsers.
-/// All parsers are fed a contiguous span, so <see cref="Utf8JsonReader.ValueSpan"/> is always available.
+/// Чтение токенов и нормализация тикера, общие для всех парсеров бирж.
+/// Парсеры получают непрерывный участок памяти, поэтому <see cref="Utf8JsonReader.ValueSpan"/>
+/// всегда доступен и строки можно читать без лишних аллокаций.
 /// </summary>
 internal static class TickJson
 {
-    /// <summary>Uppercases the ticker and removes separators: "BTC-USD" / "BTC/USD" -> "BTCUSD".</summary>
+    /// <summary>Переводит тикер в верхний регистр и удаляет разделители: "BTC-USD" / "BTC/USD" -> "BTCUSD".</summary>
+    /// <param name="raw">Исходный тикер из кадра; может быть <c>null</c> или пустым.</param>
+    /// <returns>Нормализованный тикер или пустая строка, если букв и цифр не осталось.</returns>
     public static string NormalizeTicker(string? raw)
     {
         if (string.IsNullOrEmpty(raw))
@@ -31,7 +34,10 @@ internal static class TickJson
         return new string(buffer[..length]);
     }
 
-    /// <summary>Reads a JSON string, or the raw text of a JSON number, as a string.</summary>
+    /// <summary>Читает JSON-строку, а также сырой текст JSON-числа в виде строки.</summary>
+    /// <param name="reader">Читатель, стоящий на нужном токене.</param>
+    /// <param name="value">Прочитанное значение или <c>null</c>, если токен не строка и не число.</param>
+    /// <returns><c>true</c>, если значение удалось прочитать.</returns>
     public static bool TryReadString(ref Utf8JsonReader reader, out string? value)
     {
         switch (reader.TokenType)
@@ -50,7 +56,10 @@ internal static class TickJson
         }
     }
 
-    /// <summary>Reads a decimal from a JSON number or from a numeric string, using the invariant culture.</summary>
+    /// <summary>Читает decimal из JSON-числа или из строки с числом, используя инвариантную культуру.</summary>
+    /// <param name="reader">Читатель, стоящий на нужном токене.</param>
+    /// <param name="value">Прочитанное значение или <c>default</c> при ошибке.</param>
+    /// <returns><c>true</c>, если значение удалось разобрать.</returns>
     public static bool TryReadDecimal(ref Utf8JsonReader reader, out decimal value)
     {
         switch (reader.TokenType)
@@ -68,7 +77,10 @@ internal static class TickJson
         }
     }
 
-    /// <summary>Reads a long from a JSON number or from a numeric string, using the invariant culture.</summary>
+    /// <summary>Читает long из JSON-числа или из строки с числом, используя инвариантную культуру.</summary>
+    /// <param name="reader">Читатель, стоящий на нужном токене.</param>
+    /// <param name="value">Прочитанное значение или <c>default</c> при ошибке.</param>
+    /// <returns><c>true</c>, если значение удалось разобрать.</returns>
     public static bool TryReadInt64(ref Utf8JsonReader reader, out long value)
     {
         switch (reader.TokenType)
@@ -86,7 +98,13 @@ internal static class TickJson
         }
     }
 
-    /// <summary>Reads a double from a JSON number or from a numeric string, using the invariant culture.</summary>
+    /// <summary>
+    /// Читает double из JSON-числа или из строки с числом, используя инвариантную культуру.
+    /// Нужен для unix-секунд с дробной частью в формате gamma.
+    /// </summary>
+    /// <param name="reader">Читатель, стоящий на нужном токене.</param>
+    /// <param name="value">Прочитанное значение или <c>default</c> при ошибке.</param>
+    /// <returns><c>true</c>, если значение удалось разобрать.</returns>
     public static bool TryReadDouble(ref Utf8JsonReader reader, out double value)
     {
         switch (reader.TokenType)

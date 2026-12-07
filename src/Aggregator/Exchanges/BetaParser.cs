@@ -5,12 +5,20 @@ using Aggregator.Models;
 namespace Aggregator.Exchanges;
 
 /// <summary>
-/// beta feed format:
-/// {"s":"BTC-USD","p":43210.5,"v":"0.5","t":"2026-11-30T10:00:00.123Z"}
-/// p is a number, v a string, t ISO-8601.
+/// Парсер фида beta — плоский JSON с короткими именами полей:
+/// {"s":"BTC-USD","p":43210.5,"v":"0.5","t":"2026-11-30T10:00:00.123Z"}.
+/// Цена числом, объём строкой, время в ISO-8601.
 /// </summary>
 public sealed class BetaParser : IExchangeParser
 {
+    /// <summary>
+    /// Разбирает кадр beta; время из ISO-8601 без смещения трактуется как UTC,
+    /// а не как локальное время машины, и затем приводится к UTC.
+    /// </summary>
+    /// <param name="json">Сырой кадр WebSocket в UTF-8.</param>
+    /// <param name="source">Имя источника, записываемое в тик.</param>
+    /// <param name="tick">Разобранный тик или <c>default</c> при ошибке.</param>
+    /// <returns><c>true</c> при успешном разборе, <c>false</c> на неполном или битом кадре.</returns>
     public bool TryParse(ReadOnlySpan<byte> json, string source, out Tick tick)
     {
         tick = default;
@@ -80,7 +88,7 @@ public sealed class BetaParser : IExchangeParser
                 }
             }
 
-            // The loop also exits when Read() hits the end of a truncated payload.
+            // Цикл также завершается, когда Read() упирается в конец обрезанного кадра.
             if (reader.TokenType != JsonTokenType.EndObject)
             {
                 return false;
@@ -91,7 +99,7 @@ public sealed class BetaParser : IExchangeParser
                 return false;
             }
 
-            // A timestamp without an offset is treated as UTC instead of the machine's local time.
+            // Время без смещения трактуется как UTC, а не как локальное время машины.
             if (!DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsedTimestamp))
             {
@@ -110,7 +118,7 @@ public sealed class BetaParser : IExchangeParser
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException
                                        or KeyNotFoundException or ArgumentException)
         {
-            // Malformed payload: the caller counts this as a parse error.
+            // Битый кадр: вызывающий код считает это ошибкой парсинга.
             return false;
         }
     }

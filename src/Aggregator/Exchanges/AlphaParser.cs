@@ -4,12 +4,20 @@ using Aggregator.Models;
 namespace Aggregator.Exchanges;
 
 /// <summary>
-/// alpha feed format:
-/// {"symbol":"BTCUSD","price":"43210.50","qty":0.5,"ts":1735689600123}
-/// price is a string, qty a number, ts unix milliseconds.
+/// Парсер фида alpha — плоский JSON без вложенности:
+/// {"symbol":"BTCUSD","price":"43210.50","qty":0.5,"ts":1735689600123}.
+/// Цена приходит строкой, qty числом, ts — unix-время в миллисекундах.
 /// </summary>
 public sealed class AlphaParser : IExchangeParser
 {
+    /// <summary>
+    /// Разбирает кадр alpha и требует наличия symbol, price, qty и ts; лишние поля пропускаются.
+    /// Тикер нормализуется, время переводится из unix-миллисекунд в UTC.
+    /// </summary>
+    /// <param name="json">Сырой кадр WebSocket в UTF-8.</param>
+    /// <param name="source">Имя источника, записываемое в тик.</param>
+    /// <param name="tick">Разобранный тик или <c>default</c> при ошибке.</param>
+    /// <returns><c>true</c> при успешном разборе, <c>false</c> на неполном или битом кадре.</returns>
     public bool TryParse(ReadOnlySpan<byte> json, string source, out Tick tick)
     {
         tick = default;
@@ -81,7 +89,7 @@ public sealed class AlphaParser : IExchangeParser
                 }
             }
 
-            // The loop also exits when Read() hits the end of a truncated payload.
+            // Цикл также завершается, когда Read() упирается в конец обрезанного кадра.
             if (reader.TokenType != JsonTokenType.EndObject)
             {
                 return false;
@@ -104,7 +112,7 @@ public sealed class AlphaParser : IExchangeParser
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException
                                        or KeyNotFoundException or ArgumentException)
         {
-            // Malformed payload: the caller counts this as a parse error.
+            // Битый кадр: вызывающий код считает это ошибкой парсинга.
             return false;
         }
     }

@@ -2,8 +2,24 @@ using System.Globalization;
 
 namespace Simulator.Formatting;
 
+/// <summary>
+/// Ручная сериализация тика в wire-формат своего фида. Строки собираются напрямую, без
+/// JSON-сериализатора, чтобы точно контролировать типы полей (строка или число), точность
+/// и представление времени — именно на этих различиях и проверяется парсер агрегатора.
+/// </summary>
 static class SimFormat
 {
+    /// <summary>
+    /// Формирует JSON-строку тика в формате alpha (цена строкой, время unix ms), beta
+    /// (время ISO-8601, объём строкой) или gamma (вложенный data, время unix-секунды с долями).
+    /// Все числа пишутся через InvariantCulture, чтобы разделителем была точка.
+    /// </summary>
+    /// <param name="format">Целевой формат фида.</param>
+    /// <param name="ticker">Тикер без разделителей (BTCUSD).</param>
+    /// <param name="price">Цена сделки.</param>
+    /// <param name="volume">Объём сделки.</param>
+    /// <param name="timestamp">Метка времени тика (UTC).</param>
+    /// <returns>Готовая JSON-строка для отправки клиенту.</returns>
     public static string Tick(FeedFormat format, string ticker, decimal price, decimal volume, DateTimeOffset timestamp)
     {
         switch (format)
@@ -38,6 +54,12 @@ static class SimFormat
         }
     }
 
+    /// <summary>
+    /// Вставляет разделитель в середину шестисимвольного тикера (BTCUSD -> BTC-USD / BTC/USD);
+    /// тикеры другой длины возвращает без изменений, чтобы не портить формат.
+    /// </summary>
+    /// <param name="ticker">Исходный тикер.</param>
+    /// <param name="separator">Символ-разделитель ('-' для beta, '/' для gamma).</param>
     private static string WithSeparator(string ticker, char separator)
     {
         return ticker.Length == 6

@@ -3,8 +3,20 @@ using System.Text;
 
 namespace Simulator.Endpoints;
 
+/// <summary>
+/// WebSocket-эндпоинт /ws: принимает подключение, заводит <see cref="ClientSession"/>
+/// и запускает для неё независимые циклы приёма и отправки. Обрыв клиента сервер не роняет.
+/// </summary>
 public static class WebSocketEndpoints
 {
+    /// <summary>
+    /// Регистрирует GET /ws. При включённом chaos/duplicates новый клиент сначала получает
+    /// последние 20 тиков с их исходными метками времени, затем живые данные. В любом случае
+    /// (обрыв, закрытие, остановка хоста) сессия удаляется из состояния фида, сокет освобождается,
+    /// а задача отправки дожидается завершения — висящих соединений не остаётся.
+    /// </summary>
+    /// <param name="app">Приложение, к которому добавляется маршрут.</param>
+    /// <returns>То же приложение для цепочки вызовов.</returns>
     public static WebApplication MapWebSocketEndpoint(this WebApplication app)
     {
         app.MapGet("/ws", async (HttpContext context, FeedState feed, IHostApplicationLifetime lifetime) =>
@@ -28,8 +40,8 @@ public static class WebSocketEndpoints
 
             var session = new ClientSession(Guid.NewGuid(), socket);
 
-            // Duplicates chaos: newly connected clients first receive the last 20 ticks
-            // with their original timestamps, then live ticks (with random double-sends).
+            // Chaos/duplicates: новый клиент сначала получает последние 20 тиков
+            // с их исходными метками времени, затем живые тики (со случайными дублями).
             if (feed.Duplicates)
             {
                 foreach (var json in feed.SnapshotRing())
@@ -60,8 +72,20 @@ public static class WebSocketEndpoints
     }
 }
 
+/// <summary>
+/// Циклы обмена одного клиента: один читает входящие кадры (нужен в основном для корректного
+/// закрытия), второй последовательно отправляет JSON из очереди сессии в сокет.
+/// </summary>
 static class WsSession
 {
+    /// <summary>
+    /// Отправляет всё, что генератор положил в очередь клиента, одним текстовым кадром на сообщение.
+    /// Отмена (обрыв клиента или остановка хоста) — ожидаемое завершение; прочие ошибки
+    /// логируются на уровне Debug и просто останавливают отправку.
+    /// </summary>
+    /// <param name="session">Сессия клиента с очередью исходящих сообщений.</param>
+    /// <param name="token">Токен сессии, отменяемый при обрыве или остановке.</param>
+    /// <param name="logger">Логгер приложения.</param>
     public static async Task SendLoopAsync(ClientSession session, CancellationToken token, ILogger logger)
     {
         try
@@ -74,7 +98,7 @@ static class WsSession
         }
         catch (OperationCanceledException)
         {
-            // Expected when the client disconnects or the host shuts down.
+            // Ожидаемо: клиент отключился или хост остановился.
         }
         catch (Exception ex)
         {
@@ -82,6 +106,13 @@ static class WsSession
         }
     }
 
+    /// <summary>
+    /// Читает входящие кадры до закрытия клиентом; на Close отвечает рукопожатием с таймаутом 2 с
+    /// и выходит. В любом случае по завершении отменяет токен сессии, чтобы остановить отправку.
+    /// </summary>
+    /// <param name="session">Сессия клиента.</param>
+    /// <param name="sessionCts">Источник токена сессии, который отменяется при выходе.</param>
+    /// <param name="logger">Логгер приложения.</param>
     public static async Task ReceiveLoopAsync(ClientSession session, CancellationTokenSource sessionCts, ILogger logger)
     {
         var buffer = new byte[1024];
@@ -109,7 +140,7 @@ static class WsSession
         }
         catch (OperationCanceledException)
         {
-            // Expected when the client disconnects or the host shuts down.
+            // Ожидаемо: клиент отключился или хост остановился.
         }
         catch (Exception ex)
         {

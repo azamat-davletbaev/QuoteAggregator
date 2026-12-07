@@ -1,7 +1,19 @@
 namespace Simulator;
 
+/// <summary>
+/// Разбор аргументов командной строки: --format alpha|beta|gamma, --port 9001 и
+/// необязательный --rate (по умолчанию 300 тиков в секунду).
+/// </summary>
 static class CliArgs
 {
+    /// <summary>
+    /// Разбирает аргументы процесса. Нераспознанные флаги молча игнорируются, но при отсутствии
+    /// формата, некорректном порту (вне 1..65535) или rate меньше 1 печатает подсказку
+    /// в stderr и возвращает <c>false</c>, чтобы процесс завершился с кодом 1.
+    /// </summary>
+    /// <param name="args">Аргументы командной строки.</param>
+    /// <param name="options">Готовая конфигурация фида или <c>null</c> при ошибке разбора.</param>
+    /// <returns><c>true</c>, если аргументы корректны и сервер можно запускать.</returns>
     public static bool TryParse(string[] args, out FeedOptions options)
     {
         FeedFormat? format = null;

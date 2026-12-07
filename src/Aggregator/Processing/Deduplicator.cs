@@ -5,30 +5,48 @@ using Microsoft.Extensions.Options;
 namespace Aggregator.Processing;
 
 /// <summary>
-/// Rejects duplicate ticks within a rolling window. The dedup key is
-/// (Source, Ticker, Timestamp, Price, Volume); <see cref="DedupEvictor"/> prunes
-/// entries that fall outside the window.
+/// Отбрасывает повторные тики в пределах скользящего окна. Ключ дедупликации —
+/// (Source, Ticker, Timestamp, Price, Volume); записи, вышедшие за окно,
+/// вычищает <see cref="DedupEvictor"/>.
 /// </summary>
+/// <remarks>
+/// Потокобезопасен без блокировок: <see cref="ConcurrentDictionary{TKey,TValue}"/>.TryAdd
+/// атомарен, поэтому из нескольких потоков на один ключ принимается ровно один тик.
+/// Память ограничена сверху как «скорость потока * окно».
+/// </remarks>
 public sealed class Deduplicator
 {
     private readonly ConcurrentDictionary<DedupKey, long> _seen = new();
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _window;
 
+    /// <summary>
+    /// Задаёт длину окна из <see cref="PipelineOptions.DedupWindowSec"/> (минимум 1 с).
+    /// </summary>
+    /// <param name="options">Настройки конвейера.</param>
+    /// <param name="timeProvider">Часы для отметок и проверки TTL; по умолчанию системные.</param>
     public Deduplicator(IOptions<PipelineOptions> options, TimeProvider? timeProvider = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
         _window = TimeSpan.FromSeconds(Math.Max(1, options.Value.DedupWindowSec));
     }
 
-    /// <summary>Returns <c>true</c> when the tick is new (accepted); <c>false</c> when it is a duplicate.</summary>
+    /// <summary>
+    /// Пытается зарегистрировать тик в окне. Регистрация атомарна: при одновременной подаче
+    /// одного и того же тика из нескольких потоков примет его только один.
+    /// </summary>
+    /// <param name="tick">Проверяемый тик.</param>
+    /// <returns><c>true</c>, если тик новый и принят; <c>false</c>, если это дубликат внутри окна.</returns>
     public bool TryAccept(in Tick tick)
     {
         var key = new DedupKey(tick.Source, tick.Ticker, tick.Timestamp, tick.Price, tick.Volume);
         return _seen.TryAdd(key, _timeProvider.GetTimestamp());
     }
 
-    /// <summary>Removes entries older than the dedup window.</summary>
+    /// <summary>
+    /// Удаляет записи, которые провисели в окне дольше его длины, освобождая память.
+    /// Вызывается периодически из фонового сервиса, а не на каждом тике.
+    /// </summary>
     public void Evict()
     {
         var now = _timeProvider.GetTimestamp();
@@ -41,6 +59,10 @@ public sealed class Deduplicator
         }
     }
 
+    /// <summary>
+    /// Полный состав полей тика, образующий ключ дедупликации: совпадение всех пяти значений
+    /// означает повтор, даже если тик пришёл повторно после переподключения.
+    /// </summary>
     private readonly record struct DedupKey(
         string Source,
         string Ticker,

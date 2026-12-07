@@ -5,11 +5,16 @@ using NpgsqlTypes;
 namespace Aggregator.Storage;
 
 /// <summary>
-/// Writes batches with PostgreSQL binary COPY. Every call (including retries performed by
-/// <see cref="BatchWriterService"/>) opens a fresh connection from the shared
-/// <see cref="NpgsqlDataSource"/> and disposes it when done — a failed COPY never reuses a
-/// connection. COPY is atomic per batch, so a failure leaves no partial rows behind.
+/// Пишет батчи в PostgreSQL через binary COPY. Каждый вызов (включая ретраи из
+/// <see cref="BatchWriterService"/>) открывает свежее соединение из общего
+/// <see cref="NpgsqlDataSource"/> и закрывает его по завершении — упавший COPY никогда не
+/// переиспользует соединение. COPY атомарен для батча, поэтому частичных вставок не бывает.
 /// </summary>
+/// <remarks>
+/// Схема (schema.sql, встроенный ресурс) применяется ровно один раз за процесс, лениво и
+/// перед первым COPY; повторные вызовы проходят мимо блокировки по флагу
+/// <c>_schemaEnsured</c>. Так таблица существует даже без init-скриптов контейнера Postgres.
+/// </remarks>
 public sealed class PgTickStore(NpgsqlDataSource dataSource) : ITickStore
 {
     private const string CopySql = "COPY ticks (source, ticker, price, volume, ts) FROM STDIN (FORMAT BINARY)";
@@ -19,6 +24,14 @@ public sealed class PgTickStore(NpgsqlDataSource dataSource) : ITickStore
     private readonly SemaphoreSlim _schemaGate = new(1, 1);
     private int _schemaEnsured;
 
+    /// <summary>
+    /// Отправляет батч одной binary COPY-операцией: сначала (однократно) гарантирует схему,
+    /// затем открывает соединение, пишет строки потоком и коммитит импорт.
+    /// При ошибке исключение уходит вызывающему коду, который решает, повторять ли батч.
+    /// </summary>
+    /// <param name="batch">Тики для записи.</param>
+    /// <param name="ct">Токен отмены операции.</param>
+    /// <returns>Задача, завершающаяся после успешного коммита COPY.</returns>
     public async Task WriteBatchAsync(IReadOnlyList<Tick> batch, CancellationToken ct)
     {
         await EnsureSchemaOnceAsync(ct);
@@ -40,7 +53,12 @@ public sealed class PgTickStore(NpgsqlDataSource dataSource) : ITickStore
         await writer.CompleteAsync(ct);
     }
 
-    /// <summary>Applies schema.sql exactly once (idempotent CREATE IF NOT EXISTS).</summary>
+    /// <summary>
+    /// Применяет schema.sql ровно один раз за процесс (идемпотентный CREATE IF NOT EXISTS).
+    /// Быстрый путь — чтение флага без блокировки; под семафором флаг проверяется повторно,
+    /// чтобы параллельные писатели не выполнили скрипт дважды.
+    /// </summary>
+    /// <param name="ct">Токен отмены операции.</param>
     private async Task EnsureSchemaOnceAsync(CancellationToken ct)
     {
         if (Volatile.Read(ref _schemaEnsured) != 0)
@@ -71,6 +89,12 @@ public sealed class PgTickStore(NpgsqlDataSource dataSource) : ITickStore
         }
     }
 
+    /// <summary>
+    /// Читает встроенный в сборку ресурс schema.sql. Отсутствие ресурса — ошибка конфигурации
+    /// сборки, поэтому бросается исключение, а не тихий пропуск.
+    /// </summary>
+    /// <param name="ct">Токен отмены чтения.</param>
+    /// <returns>Текст SQL-скрипта создания схемы.</returns>
     private static async Task<string> LoadSchemaAsync(CancellationToken ct)
     {
         await using var stream = typeof(PgTickStore).Assembly.GetManifestResourceStream(SchemaResourceName)

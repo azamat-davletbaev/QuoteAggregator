@@ -4,8 +4,9 @@ using Microsoft.Extensions.Logging;
 namespace Aggregator.Ingest;
 
 /// <summary>
-/// Runs one source session forever, reconnecting with capped exponential backoff and jitter.
-/// The session is a <see cref="Func{CancellationToken, Task}"/> so it is testable without sockets.
+/// Бесконечно прогоняет сессию одного источника: после любого сбоя или закрытия соединения
+/// ждёт экспоненциально растущую (с потолком и jitter) паузу и подключается заново.
+/// Сессия передаётся как <see cref="Func{CancellationToken, Task}"/>, поэтому runner тестируется без сокетов.
 /// </summary>
 public sealed class SourceRunner
 {
@@ -16,6 +17,15 @@ public sealed class SourceRunner
     private readonly ILogger _logger;
     private readonly Random _random;
 
+    /// <summary>
+    /// Создаёт runner для одного источника.
+    /// </summary>
+    /// <param name="sourceName">Имя источника для логов.</param>
+    /// <param name="session">Одна попытка подключения и приёма данных; бросает исключение при обрыве.</param>
+    /// <param name="backoff">Стартовая задержка и потолок между переподключениями.</param>
+    /// <param name="metrics">Счётчики источника; по ним же определяется, было ли соединение живым.</param>
+    /// <param name="logger">Логгер для событий connect/disconnect/error.</param>
+    /// <param name="random">Источник случайности для jitter; по умолчанию <see cref="Random.Shared"/>.</param>
     public SourceRunner(
         string sourceName,
         Func<CancellationToken, Task> session,
@@ -32,6 +42,12 @@ public sealed class SourceRunner
         _random = random ?? Random.Shared;
     }
 
+    /// <summary>
+    /// Крутит сессию до отмены токена. Каждый обрыв логируется, считается в reconn и ведёт к паузе;
+    /// если сессия успела принять хотя бы одно сообщение, backoff сбрасывается, чтобы короткий
+    /// сбой не поднимал задержку до потолка. Отмена пробрасывается наружу как штатное завершение.
+    /// </summary>
+    /// <param name="cancellationToken">Токен остановки хоста; отмена — единственный «тихий» выход.</param>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var attempt = 0;
@@ -49,7 +65,7 @@ public sealed class SourceRunner
             }
             catch (OperationCanceledException)
             {
-                // Cancellation (shutdown) is the only silent exit; propagate to the host.
+                // Отмена (остановка хоста) — единственный «тихий» выход; пробрасываем её наверх.
                 throw;
             }
             catch (Exception ex)
@@ -58,8 +74,8 @@ public sealed class SourceRunner
                 _logger.LogError(ex, "source '{Source}' error: {Message}", _sourceName, ex.Message);
             }
 
-            // A session that received at least one message was healthy; reset the backoff
-            // so a brief outage does not climb to the cap.
+            // Сессия, принявшая хотя бы одно сообщение, была живой: сбрасываем backoff,
+            // чтобы короткий сбой не поднял задержку до потолка.
             if (ReadReceived() > receivedBefore)
             {
                 attempt = 0;
@@ -75,11 +91,17 @@ public sealed class SourceRunner
         }
     }
 
+    /// <summary>Текущее число принятых сообщений источника или 0, если метрики не переданы.</summary>
     private long ReadReceived() => _metrics?.Snapshot().Received ?? 0;
 
+    /// <summary>
+    /// Считает паузу перед переподключением: initial * 2^attempt с потолком <see cref="BackoffOptions.MaxDelay"/>
+    /// и равномерным jitter в диапазоне [0, потолок], чтобы источники не бились в сервер синхронно.
+    /// </summary>
+    /// <param name="attempt">Номер подряд идущей неудачной попытки (0 — первая).</param>
     private TimeSpan NextDelay(int attempt)
     {
-        // Capped exponential: initial * 2^attempt, then full jitter in [0, capped].
+        // Экспонента с потолком: initial * 2^attempt, затем полный jitter в [0, потолок].
         var exponent = Math.Min(attempt, 40);
         var exponentialMs = _backoff.InitialDelay.TotalMilliseconds * Math.Pow(2.0, exponent);
         var cappedMs = Math.Min(exponentialMs, _backoff.MaxDelay.TotalMilliseconds);

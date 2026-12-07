@@ -1,31 +1,33 @@
 namespace Aggregator.Processing;
 
 /// <summary>
-/// Settings for the <c>Pipeline</c> configuration section. Only the fields currently
-/// consumed by the processing components are modeled.
+/// Настройки секции конфигурации "Pipeline": размеры буферов, таймауты, окно дедупликации
+/// и политика ретраев записи. Здесь смоделированы только те поля, которые реально
+/// используются компонентами конвейера; значения по умолчанию — рабочие для 3 источников.
 /// </summary>
 public sealed class PipelineOptions
 {
+    /// <summary>Имя секции конфигурации.</summary>
     public const string SectionName = "Pipeline";
 
-    /// <summary>Deduplication window in seconds.</summary>
+    /// <summary>Длина окна дедупликации в секундах.</summary>
     public int DedupWindowSec { get; set; } = 60;
 
-    /// <summary>Bounded channel capacity for the ingest pipeline.</summary>
+    /// <summary>Ёмкость ограниченного канала ingest-а; задаёт предел памяти между приёмом и записью.</summary>
     public int ChannelCapacity { get; set; } = 10000;
 
-    /// <summary>Websocket idle timeout in seconds, applied around each receive.</summary>
+    /// <summary>Idle timeout WebSocket в секундах: применяется вокруг каждого приёма кадра.</summary>
     public int IdleTimeoutSec { get; set; } = 10;
 
-    /// <summary>Number of ticks buffered before a batch is flushed to storage.</summary>
+    /// <summary>Сколько тиков накапливать до принудительного сброса батча в хранилище.</summary>
     public int BatchSize { get; set; } = 1000;
 
-    /// <summary>Maximum time in milliseconds before a partial batch is flushed (measured from its first item).</summary>
+    /// <summary>Сколько миллисекунд ждать наполнения батча, считая от его первого элемента, прежде чем сбросить неполный.</summary>
     public int FlushIntervalMs { get; set; } = 200;
 
-    /// <summary>Maximum number of write retries after the first failed attempt.</summary>
+    /// <summary>Сколько повторов записи делать после первой неудачной попытки (всего попыток — на одну больше).</summary>
     public int DbMaxRetries { get; set; } = 5;
 
-    /// <summary>How long the final channel drain may take before remaining ticks are dropped.</summary>
+    /// <summary>Сколько времени отведено на финальный слив канала при остановке; остаток считается потерянным.</summary>
     public int DrainTimeoutSec { get; set; } = 10;
 }

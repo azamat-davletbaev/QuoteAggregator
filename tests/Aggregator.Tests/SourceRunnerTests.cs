@@ -6,8 +6,8 @@ namespace Aggregator.Tests;
 
 public sealed class SourceRunnerTests
 {
-    // 2ms initial/max with a fixed 0.5 jitter yields a 1ms delay, which is long
-    // enough to truncate to a real (non-zero) Task.Delay and let the runner yield.
+    // 2 мс initial/max при фиксированном jitter 0.5 дают задержку 1 мс — этого достаточно,
+    // чтобы Task.Delay оказался ненулевым (реальным) и runner на нём уступил поток.
     private static readonly BackoffOptions FastBackoff = new()
     {
         InitialDelay = TimeSpan.FromMilliseconds(2),
@@ -102,7 +102,7 @@ public sealed class SourceRunnerTests
         }
         catch (OperationCanceledException)
         {
-            // Expected: runners stop via cancellation.
+            // Ожидаемо: runner-ы останавливаются по отмене.
         }
     }
 }

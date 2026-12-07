@@ -28,7 +28,7 @@ public sealed class ParserTests
     public void AlphaParser_Malformed_ReturnsFalse()
     {
         var parser = new AlphaParser();
-        var json = """{"symbol":"BTCUSD","price":"43210.50","ts":1735689600123}"""; // missing qty
+        var json = """{"symbol":"BTCUSD","price":"43210.50","ts":1735689600123}"""; // нет qty
 
         var ok = parser.TryParse(Encoding.UTF8.GetBytes(json), Source, out _);
 
@@ -55,7 +55,7 @@ public sealed class ParserTests
     public void BetaParser_Malformed_ReturnsFalse()
     {
         var parser = new BetaParser();
-        var json = """{"s":"BTC-USD","p":43210.5,"v":"0.5"}"""; // missing t
+        var json = """{"s":"BTC-USD","p":43210.5,"v":"0.5"}"""; // нет t
 
         var ok = parser.TryParse(Encoding.UTF8.GetBytes(json), Source, out _);
 
@@ -82,7 +82,7 @@ public sealed class ParserTests
     public void GammaParser_Malformed_ReturnsFalse()
     {
         var parser = new GammaParser();
-        var json = """{"e":"trade","data":{"pair":"BTC/USD","last":43210.5,"size":0.5}}"""; // missing time
+        var json = """{"e":"trade","data":{"pair":"BTC/USD","last":43210.5,"size":0.5}}"""; // нет time
 
         var ok = parser.TryParse(Encoding.UTF8.GetBytes(json), Source, out _);
 

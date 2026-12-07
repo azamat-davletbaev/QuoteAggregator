@@ -8,6 +8,13 @@ using Aggregator.Storage;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
+// Точка сборки конвейера: alpha/beta/gamma -> канал -> COPY в PostgreSQL.
+// Здесь только регистрация зависимостей; вся логика лежит в сервисах.
+// Порядок hosted-сервисов важен: BatchWriterService стартует первым и останавливается
+// последним, чтобы после отмены источников он успел слить канал до закрытия.
+// ShutdownTimeout выставляется на DrainTimeoutSec + 5 с, иначе хост может убить
+// writer раньше, чем закончится финальный flush.
+
 var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddOptions<PipelineOptions>()

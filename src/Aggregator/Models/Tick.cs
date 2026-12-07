@@ -1,13 +1,15 @@
 namespace Aggregator.Models;
 
 /// <summary>
-/// One normalized trade tick, ready for dedup and storage.
+/// Одна нормализованная сделка, готовая к дедупликации и записи в хранилище.
+/// Единый тип для всех бирж: парсеры разных форматов приводят кадры именно к нему,
+/// поэтому дальше по конвейеру источник данных уже не важен.
 /// </summary>
-/// <param name="Source">Configured source/exchange name (e.g. alpha, beta, gamma).</param>
-/// <param name="Ticker">Normalized ticker: uppercased, separators removed (BTC-USD / BTC/USD -> BTCUSD).</param>
-/// <param name="Price">Trade price.</param>
-/// <param name="Volume">Trade volume/quantity.</param>
-/// <param name="Timestamp">Exchange timestamp in UTC.</param>
+/// <param name="Source">Имя источника из конфигурации (alpha, beta, gamma).</param>
+/// <param name="Ticker">Нормализованный тикер: верхний регистр, разделители удалены (BTC-USD / BTC/USD -> BTCUSD).</param>
+/// <param name="Price">Цена сделки.</param>
+/// <param name="Volume">Объём (количество) сделки.</param>
+/// <param name="Timestamp">Время сделки по данным биржи, приведённое к UTC.</param>
 public readonly record struct Tick(
     string Source,
     string Ticker,

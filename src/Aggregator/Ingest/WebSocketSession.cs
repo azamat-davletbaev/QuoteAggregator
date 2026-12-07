@@ -10,9 +10,10 @@ using Microsoft.Extensions.Logging;
 namespace Aggregator.Ingest;
 
 /// <summary>
-/// One websocket session for a single source: connect, receive, reassemble, parse, dedup
-/// and write ticks into the bounded channel. Idle timeout or server close throws so that
-/// <see cref="SourceRunner"/> reconnects.
+/// Одна WebSocket-сессия одного источника: подключается, принимает кадры, склеивает
+/// фрагментированные сообщения, парсит их, отбрасывает дубликаты и складывает тики
+/// в ограниченный канал. По idle timeout или закрытию сервером бросает исключение,
+/// чтобы <see cref="SourceRunner"/> переподключился.
 /// </summary>
 public sealed class WebSocketSession
 {
@@ -29,6 +30,18 @@ public sealed class WebSocketSession
 
     private int _parseErrorCount;
 
+    /// <summary>
+    /// Создаёт сессию с уже разрешёнными зависимостями: конкретным парсером биржи,
+    /// общим дедупликатором и каналом конвейера.
+    /// </summary>
+    /// <param name="sourceName">Имя источника для логов и метрик.</param>
+    /// <param name="uri">Адрес WebSocket-фида.</param>
+    /// <param name="parser">Парсер формата этой биржи.</param>
+    /// <param name="deduplicator">Дедупликатор, отсекающий повторные тики.</param>
+    /// <param name="channel">Ограниченный канал, в который пишутся принятые тики.</param>
+    /// <param name="sourceMetrics">Счётчики источника; допускается <c>null</c>.</param>
+    /// <param name="idleTimeout">Сколько ждать кадр, прежде чем считать соединение зависшим.</param>
+    /// <param name="logger">Логгер сессии.</param>
     public WebSocketSession(
         string sourceName,
         Uri uri,
@@ -49,6 +62,12 @@ public sealed class WebSocketSession
         _logger = logger;
     }
 
+    /// <summary>
+    /// Подключается к фиду, считает подключение в метриках и принимает данные до обрыва.
+    /// Сокет в любом случае закрывается через Abort, если он ещё не закрыт штатно, —
+    /// так за собой не остаётся висящего соединения.
+    /// </summary>
+    /// <param name="cancellationToken">Токен остановки хоста.</param>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         using var socket = new ClientWebSocket();
@@ -70,6 +89,14 @@ public sealed class WebSocketSession
         }
     }
 
+    /// <summary>
+    /// Читает сокет до ошибки и собирает сообщения из фрагментов, пока не придёт EndOfMessage.
+    /// Idle timeout взводится только вокруг ReceiveAsync: блокировка на записи в канал из-за
+    /// backpressure не должна выглядеть как зависшее соединение. Закрытие сервером или таймаут
+    /// превращаются в исключение для верхнего уровня.
+    /// </summary>
+    /// <param name="socket">Уже подключённый клиентский сокет.</param>
+    /// <param name="cancellationToken">Токен остановки хоста.</param>
     private async Task ReceiveLoop(ClientWebSocket socket, CancellationToken cancellationToken)
     {
         var receiveBuffer = new byte[ReceiveChunkSize];
@@ -80,8 +107,8 @@ public sealed class WebSocketSession
         {
             while (true)
             {
-                // Idle timeout applies ONLY around ReceiveAsync: backpressure from the
-                // channel write must not be mistaken for a hung connection.
+                // Idle timeout взводится ТОЛЬКО вокруг ReceiveAsync: блокировка на записи в канал
+                // из-за backpressure не должна выглядеть как зависшее соединение.
                 using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 idleCts.CancelAfter(_idleTimeout);
 
@@ -92,6 +119,8 @@ public sealed class WebSocketSession
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
+                    // Сработал idle timeout, а не остановка хоста: превращаем это в исключение,
+                    // чтобы SourceRunner переподключился к фиду.
                     throw new TimeoutException($"source '{_sourceName}' idle for {_idleTimeout} — reconnecting.");
                 }
 
@@ -127,6 +156,14 @@ public sealed class WebSocketSession
         }
     }
 
+    /// <summary>
+    /// Убеждается, что в буфере сборки хватает места под очередной фрагмент, при необходимости
+    /// берёт вдвое больший буфер из пула и возвращает старый. Работает с буфером из ArrayPool,
+    /// поэтому вызывающий код обязан вернуть его в пул.
+    /// </summary>
+    /// <param name="buffer">Текущий буфер сборки сообщения.</param>
+    /// <param name="currentLength">Сколько байт уже накоплено.</param>
+    /// <param name="additional">Сколько байт прибавится на этом шаге.</param>
     private static void EnsureCapacity(ref byte[] buffer, int currentLength, int additional)
     {
         var required = currentLength + additional;
@@ -147,6 +184,13 @@ public sealed class WebSocketSession
         buffer = bigger;
     }
 
+    /// <summary>
+    /// Обрабатывает готовое сообщение: считает его принятым, парсит, отбрасывает дубликат
+    /// или пишет тик в канал. Ошибка парсинга не фатальна — она лишь увеличивает счётчик.
+    /// Запись в канал может ждать освобождения места (backpressure), отмена пробрасывается.
+    /// </summary>
+    /// <param name="payload">Собранное сообщение целиком.</param>
+    /// <param name="cancellationToken">Токен остановки хоста.</param>
     private async Task ProcessMessage(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
         _sourceMetrics?.IncrementReceived();
@@ -167,9 +211,13 @@ public sealed class WebSocketSession
         await _channel.Writer.WriteAsync(tick, cancellationToken);
     }
 
+    /// <summary>
+    /// Логирует ошибку парсинга с ограничением частоты: первая ошибка и далее каждая тысячная,
+    /// чтобы битый фид не забил лог, но факт проблемы был виден.
+    /// </summary>
     private void LogParseError()
     {
-        // Rate-limit: log the first error and then every 1000th.
+        // Ограничение частоты логирования: первая ошибка и далее каждая тысячная.
         var count = Interlocked.Increment(ref _parseErrorCount);
         if (count == 1 || count % 1000 == 0)
         {

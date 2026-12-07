@@ -3,8 +3,19 @@ using Simulator.Formatting;
 
 namespace Simulator;
 
+/// <summary>
+/// Фоновый генератор тиков процесса-симулятора. Потребность в тиках накапливается по Stopwatch,
+/// поэтому средняя частота держится близкой к --rate без дрейфа и без «догоняющего» залпа;
+/// режим hang останавливает отправку, но оставляет сокеты открытыми.
+/// </summary>
 sealed class FeedProducer(FeedState state, FeedOptions options) : BackgroundService
 {
+    /// <summary>
+    /// Крутит цикл генерации: раз в 10 мс пересчитывает, сколько тиков «пора» отправить,
+    /// формирует их, кладёт в ring buffer и рассылает клиентам (с 10 % дублей при включённом chaos).
+    /// В режиме hang накопленный долг сбрасывается, чтобы снятие паузы не дало всплеска.
+    /// </summary>
+    /// <param name="stoppingToken">Токен остановки хоста.</param>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var ticksPerTimestamp = (double)options.Rate / Stopwatch.Frequency;
@@ -19,8 +30,8 @@ sealed class FeedProducer(FeedState state, FeedOptions options) : BackgroundServ
 
             if (state.Hang)
             {
-                // Stop sending but keep the socket open. Discard any accrued
-                // demand so lifting the hang does not emit a catch-up burst.
+                // Перестаём отправлять, но оставляем сокет открытым. Накопленный долг
+                // сбрасываем, чтобы снятие паузы не дало всплеска тиков.
                 due = 0;
             }
             else
@@ -46,6 +57,11 @@ sealed class FeedProducer(FeedState state, FeedOptions options) : BackgroundServ
         }
     }
 
+    /// <summary>
+    /// Кладёт готовый JSON в очередь каждого подключённого клиента. Запись неблокирующая
+    /// (<c>TryWrite</c>): медленный клиент не должен тормозить генерацию тиков.
+    /// </summary>
+    /// <param name="json">Сериализованный тик в формате своего фида.</param>
     private void Broadcast(string json)
     {
         foreach (var client in state.Clients)

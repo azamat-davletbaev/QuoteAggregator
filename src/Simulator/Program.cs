@@ -1,6 +1,11 @@
 using Simulator;
 using Simulator.Endpoints;
 
+// Один бинарник запускается тремя процессами с разными --format/--port.
+// Здесь поднимается Kestrel на выбранном порту, общее состояние фида (Random-walk цены,
+// ring buffer последних тиков, флаг chaos) и фоновый генератор тиков; WebSocket и chaos
+// эндпоинты навешиваются отдельными extension-методами.
+
 if (!CliArgs.TryParse(args, out var options))
 {
     return 1;

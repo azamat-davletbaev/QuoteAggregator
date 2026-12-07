@@ -4,12 +4,20 @@ using Aggregator.Models;
 namespace Aggregator.Exchanges;
 
 /// <summary>
-/// gamma feed format:
-/// {"e":"trade","data":{"pair":"BTC/USD","last":43210.5,"size":0.5,"time":1735689600.123}}
-/// nested payload, time is unix seconds as a double.
+/// Парсер фида gamma — полезная нагрузка вложена в объект data:
+/// {"e":"trade","data":{"pair":"BTC/USD","last":43210.5,"size":0.5,"time":1735689600.123}}.
+/// Время приходит как unix-секунды с дробной частью (double).
 /// </summary>
 public sealed class GammaParser : IExchangeParser
 {
+    /// <summary>
+    /// Разбирает кадр gamma, читая поля только из объекта data; остальные ветки JSON пропускаются.
+    /// Дробные unix-секунды округляются до миллисекунд и переводятся в UTC.
+    /// </summary>
+    /// <param name="json">Сырой кадр WebSocket в UTF-8.</param>
+    /// <param name="source">Имя источника, записываемое в тик.</param>
+    /// <param name="tick">Разобранный тик или <c>default</c> при ошибке.</param>
+    /// <returns><c>true</c> при успешном разборе, <c>false</c> на неполном или битом кадре.</returns>
     public bool TryParse(ReadOnlySpan<byte> json, string source, out Tick tick)
     {
         tick = default;
@@ -95,14 +103,14 @@ public sealed class GammaParser : IExchangeParser
                     }
                 }
 
-                // The loop also exits when Read() hits the end of a truncated payload.
+                // Цикл также завершается, когда Read() упирается в конец обрезанного кадра.
                 if (reader.TokenType != JsonTokenType.EndObject)
                 {
                     return false;
                 }
             }
 
-            // The loop also exits when Read() hits the end of a truncated payload.
+            // Цикл также завершается, когда Read() упирается в конец обрезанного кадра.
             if (reader.TokenType != JsonTokenType.EndObject)
             {
                 return false;
@@ -119,14 +127,14 @@ public sealed class GammaParser : IExchangeParser
                 return false;
             }
 
-            // Unix seconds (fractional, double) -> UTC with millisecond precision.
+            // Unix-секунды (дробные, double) -> UTC с точностью до миллисекунд.
             var unixMs = unixSeconds * 1000d;
             if (double.IsNaN(unixMs) || unixMs < long.MinValue || unixMs >= long.MaxValue)
             {
                 return false;
             }
 
-            // Out-of-range values for DateTimeOffset are rejected by the catch below.
+            // Значения вне допустимого диапазона DateTimeOffset отбрасываются catch-блоком ниже.
             var timestamp = DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(unixMs, MidpointRounding.AwayFromZero));
             tick = new Tick(source, ticker, last, size, timestamp);
             return true;
@@ -134,7 +142,7 @@ public sealed class GammaParser : IExchangeParser
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException
                                        or KeyNotFoundException or ArgumentException)
         {
-            // Malformed payload: the caller counts this as a parse error.
+            // Битый кадр: вызывающий код считает это ошибкой парсинга.
             return false;
         }
     }
