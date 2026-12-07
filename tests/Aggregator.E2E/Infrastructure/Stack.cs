@@ -17,6 +17,14 @@ public sealed class StackUnavailableException(string reason)
 {
 }
 
+/// <summary>
+/// Первой строки <c>metrics </c> в логе аггрегатора ещё нет: контейнер жив, но аггрегатор не дожил
+/// до первого интервала MetricsReporter (5 с). Это тёплый старт, а не недоступный стек, поэтому
+/// опрос продолжается (<see cref="Poll.UntilAsync{T}"/>), а исключение наружу не выходит.
+/// </summary>
+/// <param name="reason">Что именно ещё не появилось в логе.</param>
+internal sealed class MetricsWarmupException(string reason) : Exception(reason);
+
 /// <summary>Код возврата и вывод запущенного процесса docker.</summary>
 /// <param name="ExitCode">Код возврата.</param>
 /// <param name="Stdout">Стандартный вывод.</param>
@@ -109,6 +117,18 @@ internal static class DockerCli
     }
 
     /// <summary>
+    /// Проверяет, что у сервиса вообще есть контейнер (<c>docker compose ps -q &lt;service&gt;</c> не пуст).
+    /// Пустой вывод означает, что контейнер не создан (стек не поднят) — это настоящая
+    /// недоступность, в отличие от живого контейнера, который ещё не написал первую строку лога.
+    /// </summary>
+    /// <param name="service">Имя сервиса из docker-compose.yml.</param>
+    public static async Task<bool> HasServiceContainerAsync(string service)
+    {
+        var result = await RunAsync(["compose", "ps", "-q", service], TimeSpan.FromSeconds(30));
+        return result.ExitCode == 0 && result.Stdout.Trim().Length > 0;
+    }
+
+    /// <summary>
     /// Ищет корень репозитория (каталог с docker-compose.yml) вверх от каталога сборки теста,
     /// а если не нашёл — вверх от текущего каталога.
     /// </summary>
@@ -141,6 +161,13 @@ internal static class Poll
     /// <summary>Интервал между опросами.</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>
+    /// Сколько всего отводится на тёплый старт: аггрегатор поднимается, подключается к фидам и лишь
+    /// потом публикует первую строку метрик (MetricsReporter пишет раз в 5 с). Старт контейнера +
+    /// первый интервал + запас — с гарантией не меньше 30 с.
+    /// </summary>
+    public static readonly TimeSpan WarmupTimeout = TimeSpan.FromSeconds(45);
+
     /// <summary>Текущий момент времени (единый источник и для дедлайнов).</summary>
     public static DateTimeOffset Now => TimeProvider.System.GetUtcNow();
 
@@ -153,6 +180,13 @@ internal static class Poll
     /// и возвращает последний снимок. По истечении таймаута бросает xUnit-исключение с описанием
     /// условия — это обычное падение теста, а не пропуск.
     /// </summary>
+    /// <remarks>
+    /// Отсутствие первой строки метрик — не ошибка, а тёплый старт: если проба сообщает
+    /// <see cref="MetricsWarmupException"/>, опрос продолжается, причём на warm-up гарантированно
+    /// отводится <see cref="WarmupTimeout"/> — даже когда персональный таймаут теста меньше.
+    /// Настоящая недоступность стека (нет контейнера, docker не отвечает) приходит из пробы как
+    /// <see cref="StackUnavailableException"/> и по-прежнему обрывает опрос сразу.
+    /// </remarks>
     /// <typeparam name="T">Тип снимка состояния.</typeparam>
     /// <param name="probe">Как получить новый снимок.</param>
     /// <param name="condition">Условие, которого ждём.</param>
@@ -167,9 +201,32 @@ internal static class Poll
         Func<T, string>? describe = null)
     {
         var deadline = Deadline(timeout);
+        DateTimeOffset? warmupDeadline = null;
         while (true)
         {
-            var snapshot = await probe();
+            T snapshot;
+            try
+            {
+                snapshot = await probe();
+                warmupDeadline = null;
+            }
+            catch (MetricsWarmupException warmup)
+            {
+                // Первой строки метрик ещё нет: аггрегатор греется. Метрики идут раз в 5 с, поэтому
+                // сразу после `docker compose up` это норма, а не недоступный стек. Держим warm-up
+                // не меньше WarmupTimeout, даже если у теста таймаут короче.
+                warmupDeadline ??= Deadline(WarmupTimeout);
+                if (Now >= deadline && Now >= warmupDeadline)
+                {
+                    throw new StackUnavailableException(
+                        $"строка 'metrics ' не появилась в логе aggregator за " +
+                        $"{WarmupTimeout.TotalSeconds:F0} с (условие: {description}); {warmup.Message}");
+                }
+
+                await Task.Delay(Interval);
+                continue;
+            }
+
             if (condition(snapshot))
             {
                 return snapshot;
@@ -270,8 +327,13 @@ public static class MetricsProbe
         @"(?<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    /// <summary>Снимает последнюю строку метрик (один вызов docker).</summary>
-    /// <exception cref="StackUnavailableException">Docker/compose недоступен или строки метрик нет.</exception>
+    /// <summary>
+    /// Снимает последнюю строку метрик (один вызов docker).
+    /// </summary>
+    /// <exception cref="MetricsWarmupException">
+    /// Контейнер aggregator жив, но ещё не написал ни одной строки <c>metrics </c> (тёплый старт).
+    /// </exception>
+    /// <exception cref="StackUnavailableException">Docker/compose недоступен или контейнера aggregator нет.</exception>
     public static async Task<MetricsSnapshot> LatestAsync()
     {
         // --tail: аггрегатор пишет строку раз в 5 с, поэтому 200 последних строк с гарантией
@@ -295,7 +357,16 @@ public static class MetricsProbe
 
         if (line is null)
         {
-            throw new StackUnavailableException("в логе сервиса aggregator пока нет ни одной строки 'metrics '");
+            // Пустой лог — это либо ещё не созданный контейнер (стек реально не поднят), либо
+            // живой аггрегатор между стартом и первой строкой метрик (интервал 5 с). Проверяем
+            // контейнер отдельно: только его отсутствие делает стек недоступным.
+            if (!await DockerCli.HasServiceContainerAsync("aggregator"))
+            {
+                throw new StackUnavailableException(
+                    "контейнер aggregator не найден среди запущенных — 'docker compose ps' пуст");
+            }
+
+            throw new MetricsWarmupException("в логе сервиса aggregator пока нет ни одной строки 'metrics '");
         }
 
         var start = line.IndexOf("metrics ", StringComparison.Ordinal);
@@ -344,7 +415,10 @@ public static class MetricsProbe
     /// Ждёт появления строки метрик: сразу после <c>docker compose up</c> лог может быть ещё пуст,
     /// а метрики пишутся раз в 5 с. Это не пропуск теста — по таймауту он падает.
     /// </summary>
-    /// <param name="timeout">Сколько ждать появления строки.</param>
+    /// <param name="timeout">
+    /// Сколько ждать появления строки; меньше <see cref="Poll.WarmupTimeout"/> не бывает — warm-up
+    /// получает гарантированный запас на старт контейнера.
+    /// </param>
     public static Task<MetricsSnapshot> WaitForLatestAsync(TimeSpan timeout) =>
         Poll.UntilAsync(
             LatestAsync,
