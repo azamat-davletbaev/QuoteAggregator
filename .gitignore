@@ -480,3 +480,7 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# The E2E test project directory matches the Visual Studio trace pattern (*.e2e);
+# it is source code, not a build artifact.
+!tests/Aggregator.E2E/
