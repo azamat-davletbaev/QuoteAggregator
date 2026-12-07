@@ -23,8 +23,10 @@ docker compose up -d --build
 Проверить всё автоматически одной командой (стек уже поднят — E2E-тесты работают против него):
 
 ```powershell
-dotnet test
+dotnet test --logger "console;verbosity=detailed"
 ```
+
+Подробный вывод показывает выполнение каждого E2E-сценария по шагам на русском языке.
 
 Порты:
 
@@ -228,7 +230,7 @@ tests/Aggregator.E2E/       E2E scenarios against the live docker compose stack
 ## Тесты
 
 ```powershell
-dotnet test
+dotnet test --logger "console;verbosity=detailed"
 ```
 
 Единственная команда — `dotnet test`: она прогоняет и юнит-тесты, и E2E-сценарии против уже
