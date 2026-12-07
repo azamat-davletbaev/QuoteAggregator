@@ -4,6 +4,7 @@
     <Project Path="src/Simulator/Simulator.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Aggregator.E2E/Aggregator.E2E.csproj" />
     <Project Path="tests/Aggregator.Tests/Aggregator.Tests.csproj" />
   </Folder>
 </Solution>
