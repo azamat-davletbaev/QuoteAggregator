@@ -42,13 +42,10 @@ builder.Services.AddKeyedSingleton<IExchangeParser, AlphaParser>("alpha");
 builder.Services.AddKeyedSingleton<IExchangeParser, BetaParser>("beta");
 builder.Services.AddKeyedSingleton<IExchangeParser, GammaParser>("gamma");
 
-// IngestService owns the bounded channel; expose it as a singleton so the batch writer
-// reads from the exact same instance.
 builder.Services.AddSingleton<IngestService>();
 builder.Services.AddSingleton<Channel<Tick>>(sp => sp.GetRequiredService<IngestService>().Channel);
 builder.Services.AddSingleton<BatchWriterService>();
 
-// Register the batch writer BEFORE the ingest service so it stops last and drains the channel.
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BatchWriterService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IngestService>());
 

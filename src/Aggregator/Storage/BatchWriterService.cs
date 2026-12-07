@@ -103,8 +103,9 @@ public sealed class BatchWriterService : BackgroundService
                 // Host stopping: fall through to the bounded drain below.
             }
 
-            await DrainAsync(batch);
+            var finalFlushed = await DrainAsync(batch);
             await Task.WhenAll(writes);
+            _logger.LogInformation("final flush complete: wrote {Count} ticks", finalFlushed);
         }
         finally
         {
@@ -160,7 +161,7 @@ public sealed class BatchWriterService : BackgroundService
         }
     }
 
-    private async Task FlushAsync(IReadOnlyList<Tick> batch, CancellationToken ct)
+    private async Task<int> FlushAsync(IReadOnlyList<Tick> batch, CancellationToken ct)
     {
         var failures = 0;
         while (true)
@@ -169,14 +170,12 @@ public sealed class BatchWriterService : BackgroundService
             {
                 await _store.WriteBatchAsync(batch, ct);
                 _metrics.AddWritten(batch.Count);
-                return;
+                return batch.Count;
             }
             catch (OperationCanceledException)
             {
-                // Cancellation (shutdown/drain timeout) is the only silent path; still account
-                // for the ticks so nothing disappears without a Dropped count.
                 _metrics.AddDropped(batch.Count);
-                return;
+                return 0;
             }
             catch (Exception ex)
             {
@@ -190,17 +189,29 @@ public sealed class BatchWriterService : BackgroundService
                         "Dropped {Count} ticks after {Attempts} failed write attempts",
                         batch.Count,
                         failures + 1);
-                    return;
+                    return 0;
                 }
 
                 failures++;
                 var delay = NextBackoff(failures - 1);
-                _logger.LogWarning(
-                    ex,
-                    "Batch write failed (retry {Retry}/{Max}); retrying in {DelayMs}ms",
-                    failures,
-                    _dbMaxRetries,
-                    (int)delay.TotalMilliseconds);
+                if (failures >= _dbMaxRetries)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Batch write failed (retry {Retry}/{Max}); giving up, dropping batch of {Count} ticks",
+                        failures,
+                        _dbMaxRetries,
+                        batch.Count);
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Batch write failed (retry {Retry}/{Max}); retrying in {DelayMs}ms",
+                        failures,
+                        _dbMaxRetries,
+                        (int)delay.TotalMilliseconds);
+                }
 
                 await Task.Delay(delay, ct);
             }
@@ -214,7 +225,7 @@ public sealed class BatchWriterService : BackgroundService
         return TimeSpan.FromMilliseconds(cappedMs);
     }
 
-    private async Task DrainAsync(List<Tick> batch)
+    private async Task<int> DrainAsync(List<Tick> batch)
     {
         using var drainCts = new CancellationTokenSource(_drainTimeout);
         var drainToken = drainCts.Token;
@@ -241,13 +252,14 @@ public sealed class BatchWriterService : BackgroundService
                     remaining);
             }
 
-            return;
+            return 0;
         }
 
         if (batch.Count > 0)
         {
-            await FlushAsync(batch, drainToken);
+            return await FlushAsync(batch, drainToken);
         }
+
+        return 0;
     }
 }
-
